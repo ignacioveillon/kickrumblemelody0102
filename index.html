@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Kick + Rumble + Melody (140 BPM)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+<style>
+body { font-family: Arial; background:#111; color:#fff; text-align:center; padding:20px;}
+button,input[type=range]{margin:8px;padding:12px;border-radius:8px;font-size:16px;cursor:pointer;}
+button{border:none;background:#4cafef;color:#000;}
+button:hover{background:#3a9dd9;}
+input[type=range]{width:300px;}
+.slider-container{margin:4px; display:flex; align-items:center; justify-content:center;}
+.slider-container span{width:60px;margin-left:10px;text-align:left;}
+</style>
+</head>
+<body>
+<h1>Kick + Rumble + Melody at 140 BPM</h1>
+
+<button id="startBtn">Start</button>
+<button id="stopBtn">Stop</button>
+
+<div class="slider-container">
+  <label>Kick Volume:</label>
+  <input type="range" id="kickVolume" min="0" max="1" step="0.01" value="0.5">
+  <span id="kickVolValue">0.50</span>
+</div>
+
+<div class="slider-container">
+  <label>Rumble Volume:</label>
+  <input type="range" id="rumbleVolume" min="0" max="1" step="0.01" value="0.5">
+  <span id="rumbleVolValue">0.50</span>
+</div>
+
+<div class="slider-container">
+  <label>Melody Volume:</label>
+  <input type="range" id="melodyVolume" min="0" max="1" step="0.01" value="0.5">
+  <span id="melodyVolValue">0.50</span>
+</div>
+
+<script>
+const bpm = 140;
+Tone.Transport.bpm.value = bpm;
+
+let kickPlayerClean, kickPlayerRumble, cleanGain, rumbleGain;
+let loopMelody, synth, masterMelody;
+
+// Melody data
+const quarter = 60 / bpm;
+const eighth = quarter / 2;
+const sixteenth = eighth / 2;
+const melody = [
+  { note: "Ab4", duration: eighth },
+  { note: "G4", duration: eighth },
+  { note: null, duration: eighth },
+  { note: "Ab4", duration: eighth },
+  { note: "G4", duration: eighth },
+  { note: "G3", duration: eighth },
+  { note: "G3", duration: sixteenth },
+  { note: "G3", duration: sixteenth },
+  { note: "G3", duration: eighth },
+  { note: "Ab3", duration: eighth },
+  { note: "G3", duration: eighth },
+  { note: null, duration: quarter * 3 }
+];
+const totalDuration = melody.reduce((sum, i) => sum + i.duration, 0);
+
+// --- 8-beat metronome loop ---
+Tone.Transport.seconds = 0; // reset clock
+let beatIndex = 0;
+
+const metroLoop = new Tone.Loop(time => {
+  beatIndex = (beatIndex % 8) + 1;
+
+  // On beat 1, trigger the melody loop
+  if (beatIndex === 1) {
+    createMelodyLoop();
+  }
+}, "4n");
+
+// Create melody synth and effects
+const reverb = new Tone.Reverb({ decay: 3, preDelay: 0.1, wet: 0.5 }).toDestination();
+masterMelody = new Tone.Gain(0.5).connect(reverb);
+synth = new Tone.Synth({
+  oscillator: { type: "sawtooth" },
+  envelope: { attack: 0.01, decay: 0.1, sustain: 0.5, release: 0.1 }
+}).connect(masterMelody);
+
+// Prepare Kick & Rumble
+async function initKickRumble() {
+  const buffer = await Tone.Offline(async () => {
+    const kickSynth = new Tone.MembraneSynth({
+      pitchDecay: 0.08,
+      octaves: 6,
+      oscillator: { type: "sine" },
+      envelope: { attack: 0.001, decay: 0.8, sustain: 0.1, release: 0.5 }
+    }).toDestination();
+    kickSynth.triggerAttackRelease("C1", "1n", 0);
+  }, 1.0);
+
+  kickPlayerClean = new Tone.Player(buffer);
+  kickPlayerRumble = new Tone.Player(buffer);
+
+  cleanGain = new Tone.Gain(0.5).toDestination();
+  rumbleGain = new Tone.Gain(0.5);
+
+  const distortion = new Tone.Distortion(0.4);
+  const filter = new Tone.Filter(60, "lowpass");
+  const eq = new Tone.EQ3({ low: +6, mid: 0, high: -6 });
+  const comp = new Tone.Compressor({ threshold: -24, ratio: 6 });
+  const reverbKick = new Tone.Reverb({ decay: 2, wet: 0.3 });
+
+  rumbleGain.chain(distortion, filter, eq, comp, reverbKick, Tone.Destination);
+
+  kickPlayerClean.connect(cleanGain);
+  kickPlayerRumble.connect(rumbleGain);
+
+  // Schedule kick+rumble repeat
+  Tone.Transport.scheduleRepeat(time => {
+    kickPlayerClean.start(time);
+    kickPlayerRumble.start(time);
+  }, "4n");
+}
+
+// Create melody loop
+function createMelodyLoop() {
+  if (loopMelody) loopMelody.dispose();
+  loopMelody = new Tone.Loop(time => {
+    let noteTime = time;
+    melody.forEach(item => {
+      if (item.note) synth.triggerAttackRelease(item.note, item.duration, noteTime);
+      noteTime += item.duration;
+    });
+  }, totalDuration);
+  loopMelody.start(0);
+}
+
+// Button handlers
+document.getElementById("startBtn").addEventListener("click", async () => {
+  await Tone.start();
+  if (!kickPlayerClean) await initKickRumble();
+  metroLoop.start(0);
+  Tone.Transport.start();
+});
+
+document.getElementById("stopBtn").addEventListener("click", () => {
+  Tone.Transport.stop();
+  if (loopMelody) loopMelody.stop();
+});
+
+// Volume sliders
+document.getElementById("kickVolume").addEventListener("input", e=>{
+  const v=parseFloat(e.target.value); cleanGain.gain.value=v;
+  document.getElementById("kickVolValue").textContent=v.toFixed(2);
+});
+document.getElementById("rumbleVolume").addEventListener("input", e=>{
+  const v=parseFloat(e.target.value); rumbleGain.gain.value=v;
+  document.getElementById("rumbleVolValue").textContent=v.toFixed(2);
+});
+document.getElementById("melodyVolume").addEventListener("input", e=>{
+  const v=parseFloat(e.target.value); masterMelody.gain.value=v;
+  document.getElementById("melodyVolValue").textContent=v.toFixed(2);
+});
+</script>
+</body>
+</html>
